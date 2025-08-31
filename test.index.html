@@ -1,0 +1,546 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Incremental Dropper — Polished</title>
+
+<!-- Google Font (retro / arcade) -->
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Orbitron:wght@400;700&display=swap" rel="stylesheet">
+
+<style>
+  :root{
+    --accent: #ff66ff;
+    --hud-bg: rgba(0,0,0,0.28);
+    --panel: rgba(0,0,0,0.36);
+    --muted: rgba(255,255,255,0.75);
+    --theme1-a:#2b0038; --theme1-b:#5a0080;
+  }
+
+  /* Animated gradient theme using CSS variables (changes on prestige) */
+  body{
+    margin:0; min-height:100vh; font-family: 'Orbitron', system-ui, monospace;
+    color:white; display:flex;flex-direction:column;align-items:center;
+    background: linear-gradient(135deg, var(--theme-a,#2b0038), var(--theme-b,#000));
+    transition: background 900ms ease;
+    overflow:hidden;
+  }
+
+  /* subtle moving gradient overlay */
+  body::after{
+    content:""; position:fixed; inset:0;
+    background: radial-gradient(circle at 10% 20%, rgba(255,255,255,0.02), transparent 10%),
+                radial-gradient(circle at 80% 80%, rgba(0,0,0,0.06), transparent 10%);
+    pointer-events:none;
+  }
+
+  /* HUD */
+  #hud{width:100%;max-width:980px;display:flex;justify-content:space-between;align-items:center;padding:14px;box-sizing:border-box}
+  .hud-left,.hud-right{display:flex;gap:12px}
+  .hud-card{background:var(--hud-bg);padding:10px 14px;border-radius:12px;min-width:160px;text-align:center;box-shadow:0 10px 30px rgba(0,0,0,0.35)}
+  .hud-label{font-size:11px;color:var(--muted);letter-spacing:1px}
+  .hud-value{font-family:'Press Start 2P', monospace; font-size:20px;color:var(--accent);margin-top:6px}
+
+  /* Main panel */
+  #main{width:100%;max-width:1100px;display:flex;flex-direction:column;align-items:center;gap:12px;padding:6px;box-sizing:border-box}
+  #panel{background:var(--panel);border-radius:14px;padding:12px;width:100%;box-shadow:0 12px 40px rgba(0,0,0,0.45)}
+  canvas{width:100%;height:560px;border-radius:8px;background:rgba(0,0,0,0.12);display:block;border:2px solid rgba(255,102,255,0.10)}
+
+  /* bottom controls */
+  #controls{width:100%;max-width:1100px;display:flex;justify-content:space-between;align-items:center;padding:12px;box-sizing:border-box;gap:12px}
+  .left-controls,.right-controls{display:flex;gap:10px;align-items:center}
+  .neon-btn{background:linear-gradient(180deg,var(--accent), #ff99ff);border:none;padding:18px 42px;border-radius:12px;font-size:28px;font-family:'Press Start 2P';color:#1a001a;cursor:pointer;box-shadow:0 12px 60px rgba(255,102,255,0.18);transition:transform .08s,box-shadow .15s}
+  .neon-btn:hover{transform:scale(1.04);box-shadow:0 18px 80px rgba(255,102,255,0.22)}
+  .small-btn{background:transparent;border:2px solid rgba(255,255,255,0.06);padding:10px 14px;border-radius:10px;color:var(--accent);cursor:pointer;font-weight:800}
+
+  /* modal */
+  .modal{display:none;position:fixed;left:50%;transform:translateX(-50%);top:80px;background:rgba(6,6,6,0.92);padding:14px;border-radius:12px;border:1px solid rgba(255,102,255,0.12);z-index:80;max-height:74vh;overflow:auto;width:420px}
+  .modal h3{font-family:'Press Start 2P';font-size:16px;margin:6px 0 12px 0;color:#ffd6ff}
+  .shop-row{display:flex;justify-content:space-between;align-items:center;padding:10px;border-radius:8px;background:linear-gradient(180deg, rgba(255,255,255,0.02), transparent);margin-bottom:8px}
+  .shop-row button{background:var(--accent);border:none;padding:8px 10px;border-radius:8px;color:#180018;cursor:pointer;font-weight:900;font-family:'Press Start 2P'}
+
+  /* popup */
+  #popup{position:fixed;top:96px;left:50%;transform:translateX(-50%);font-size:24px;font-weight:900;pointer-events:none;opacity:0;transition:opacity .35s;text-shadow:0 0 18px #fff;z-index:90;font-family:'Press Start 2P'}
+
+  footer{color:rgba(255,255,255,0.35);font-size:12px;margin:18px 0}
+  @media(max-width:900px){canvas{height:420px}.modal{width:92%}.hud-card{min-width:110px}}
+</style>
+</head>
+<body>
+
+<!-- HUD -->
+<div id="hud">
+  <div class="hud-left">
+    <div class="hud-card">
+      <div class="hud-label">COINS</div>
+      <div id="coinsHud" class="hud-value">0</div>
+    </div>
+    <div class="hud-card">
+      <div class="hud-label">BANKED</div>
+      <div id="bankedHud" class="hud-value">0</div>
+    </div>
+  </div>
+
+  <div class="hud-right">
+    <div class="hud-card">
+      <div class="hud-label">TOKENS</div>
+      <div id="tokensHud" class="hud-value">0</div>
+    </div>
+    <div class="hud-card">
+      <div class="hud-label">PRESTIGE LV</div>
+      <div id="prestigeHud" class="hud-value">0</div>
+    </div>
+  </div>
+</div>
+
+<!-- Main Panel -->
+<div id="main">
+  <div id="panel">
+    <canvas id="gameCanvas" width="1000" height="560"></canvas>
+  </div>
+</div>
+
+<!-- Controls -->
+<div id="controls">
+  <div class="left-controls">
+    <button class="small-btn" id="shopBtn">SHOP</button>
+  </div>
+
+  <div style="display:flex;flex-direction:column;align-items:center;">
+    <button id="dropBtn" class="neon-btn">DROP</button>
+    <div style="height:8px"></div>
+    <button id="collectBtn" class="small-btn" style="background:#ffffff;color:#1a001a;padding:8px 14px;border-radius:10px;font-weight:900">BANK / COLLECT</button>
+  </div>
+
+  <div class="right-controls">
+    <button class="small-btn" id="prestigeShopBtn">PRESTIGE SHOP</button>
+    <button class="small-btn" id="prestigeBtn">PRESTIGE</button>
+  </div>
+</div>
+
+<!-- Shop Modal -->
+<div id="shopModal" class="modal" aria-hidden="true">
+  <h3>Shop</h3>
+  <div class="shop-row"><div>Value Upgrade (max 5)</div><div><button id="btn_value">$500</button></div></div>
+  <div class="shop-row"><div>Speed Upgrade (max 3)</div><div><button id="btn_speed">$50,000</button></div></div>
+  <div class="shop-row"><div>Multi-Drop Chance (max 10)</div><div><button id="btn_multiDrop">$150,000</button></div></div>
+  <div class="shop-row"><div>Auto Dropper (max 3)</div><div><button id="btn_auto">$200</button></div></div>
+  <div class="shop-row"><div>Golden Chance (max 10)</div><div><button id="btn_golden">$150</button></div></div>
+  <div style="margin-top:10px;color:var(--muted);font-size:12px">Auto-Collector unlocks automatically at 1,000,000 banked. Max levels enforced.</div>
+  <div style="margin-top:12px;text-align:right"><button onclick="toggleShop()" class="small-btn">Close</button></div>
+</div>
+
+<!-- Prestige Shop Modal -->
+<div id="prestigeModal" class="modal" aria-hidden="true">
+  <h3>Prestige Shop</h3>
+  <div class="shop-row"><div>+50% coin multiplier (max 10)</div><div><button id="ps_coinMult">Buy (1)</button></div></div>
+  <div class="shop-row"><div>+25% coin value (max 5)</div><div><button id="ps_coinValue">Buy (1)</button></div></div>
+  <div class="shop-row"><div>+5% multi-drop chance (max 5)</div><div><button id="ps_multiDrop">Buy (1)</button></div></div>
+  <div class="shop-row"><div>+1 golden chance lvl (max 5)</div><div><button id="ps_goldenChance">Buy (1)</button></div></div>
+  <div class="shop-row"><div>+10% bank bonus on collect (max 5)</div><div><button id="ps_bankBonus">Buy (1)</button></div></div>
+  <div class="shop-row"><div>+1 auto-dropper level (max 10)</div><div><button id="ps_autoDrop">Buy (1)</button></div></div>
+  <div class="shop-row"><div>+1 auto-collector speed (max 5)</div><div><button id="ps_autoCollectSpeed">Buy (1)</button></div></div>
+  <div class="shop-row"><div>+1 prestige token gain bonus (max 3)</div><div><button id="ps_tokenGain">Buy (1)</button></div></div>
+  <div style="margin-top:12px;text-align:right"><button onclick="togglePrestigeShop()" class="small-btn">Close</button></div>
+</div>
+
+<div id="popup"></div>
+
+<!-- Audio -->
+<audio id="rareSound" src="https://cdn.pixabay.com/download/audio/2022/03/23/audio_0e9d0d8d14.mp3?filename=game-notification-6403.mp3"></audio>
+
+<footer>Incremental Dropper — polished edition</footer>
+
+<script>
+/* Polished Incremental Dropper
+   - All previous mechanics preserved
+   - prestige shop extended
+   - animated gradient themes cycle on prestige
+   - improved UI and fonts
+*/
+
+// Canvas & DOM
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const popup = document.getElementById('popup');
+const rareSound = document.getElementById('rareSound');
+
+// Game state
+let coins = 0, banked = 0, tokens = 0, prestigeLevel = 0;
+let coinValue = 1, dropSpeed = 2;
+let coinsOnScreen = [];
+let tubes = [];
+
+// rarities (very rare prismatic)
+const rarityBase = [
+  {name:"Prismatic", color:"#00ff88", chance:0.000005, multiplier:25, popup:true},
+  {name:"Mythic", color:"#ff3355", chance:0.0005, multiplier:10, popup:true},
+  {name:"Legendary", color:"#ffd700", chance:0.005, multiplier:5, popup:true},
+  {name:"Rare", color:"#3b82f6", chance:0.05, multiplier:2, popup:true},
+  {name:"Common", color:"#c0c0c0", chance:0.944495, multiplier:1, popup:false}
+];
+
+// Upgrades & caps
+let upgrades = {
+  value: {level:0, max:5, cost:500, startCost:500},
+  speed: {level:0, max:3, cost:50000, startCost:50000},
+  multiDrop: {level:0, max:10, cost:150000, startCost:150000},
+  auto: {level:0, max:3, cost:200, costNext:[200,400,800], startCost:200},
+  golden: {level:0, max:10, cost:150, startCost:150},
+  autoCollect: {level:0, max:1, cost:0, startCost:0}
+};
+
+// prestige buffs (extended)
+let prestigeBuffs = {
+  coinMult: 0,        // +50% coin multiplier per lvl
+  coinValue: 0,       // +25% coin value per lvl
+  multiDrop: 0,       // +5% multi drop per lvl
+  goldenChance: 0,    // +1 golden lvl per prestige lvl
+  bankBonus: 0,       // +10% bank bonus per lvl
+  autoDrop: 0,        // +1 auto dropper level per lvl
+  autoCollectSpeed:0, // speeds auto drop rate
+  tokenGain: 0        // increases tokens gained per prestige
+};
+
+const prestigeCaps = {
+  coinMult:10, coinValue:5, multiDrop:5, goldenChance:5, bankBonus:5, autoDrop:10, autoCollectSpeed:5, tokenGain:3
+};
+const prestigeTokenCost = 1;
+
+// multi-drop chance
+const multiDropBaseChance = 0.001;
+const multiDropMaxChance = 0.10;
+
+// theme palettes (cycles per prestige)
+const themes = [
+  ['#2b0038','#5a0080'],
+  ['#002b36','#00695c'],
+  ['#001f3f','#003b5c'],
+  ['#5a0b8a','#b300ff'],
+  ['#263238','#37474f'],
+  ['#3a0b0b','#8b1c1c'],
+];
+
+// change background theme
+function updateTheme(){
+  const idx = prestigeLevel % themes.length;
+  const [a,b] = themes[idx];
+  document.documentElement.style.setProperty('--theme-a', a);
+  document.documentElement.style.setProperty('--theme-b', b);
+}
+
+// init tubes (top)
+function initTubes(){
+  tubes = [];
+  const tubeCount = 7;
+  const spacing = canvas.width / tubeCount;
+  for(let i=0;i<tubeCount;i++){
+    tubes.push({ x: spacing*i + spacing/2, height: 80, anim:0 });
+  }
+}
+initTubes();
+
+// HUD update
+function updateHud(){
+  document.getElementById('coinsHud').innerText = coins.toLocaleString();
+  document.getElementById('bankedHud').innerText = banked.toLocaleString();
+  document.getElementById('tokensHud').innerText = tokens.toLocaleString();
+  document.getElementById('prestigeHud').innerText = prestigeLevel.toLocaleString();
+}
+
+// popup + rare sound
+function showPopup(text, color){
+  popup.innerText = text;
+  popup.style.color = color;
+  popup.style.opacity = '1';
+  clearTimeout(popup._to);
+  popup._to = setTimeout(()=> popup.style.opacity = '0', 1100);
+}
+function playRare(){ try{ rareSound.currentTime = 0; rareSound.play(); }catch(e){ } }
+
+// pick rarity (slightly rarer at higher prestige)
+function pickRarity(){
+  const factor = 1 + prestigeLevel * 0.18;
+  const adjusted = rarityBase.map(r => ({...r, chance: r.chance / factor}));
+  const total = adjusted.reduce((s,a)=>s+a.chance,0);
+  let r = Math.random() * total;
+  for(const p of adjusted){
+    if(r <= p.chance) return p;
+    r -= p.chance;
+  }
+  return adjusted[adjusted.length-1];
+}
+
+// multi-drop chance includes prestige buffs
+function getMultiDropChance(){
+  const lvl = upgrades.multiDrop.level;
+  let base = multiDropBaseChance + (lvl / upgrades.multiDrop.max) * (multiDropMaxChance - multiDropBaseChance);
+  base += (prestigeBuffs.multiDrop || 0) * 0.05; // +5% per prestige lvl
+  return Math.min(base, multiDropMaxChance + 0.25);
+}
+
+// golden chance including prestige
+function getGoldenChance(){
+  const goldenBase = 0.0001; // 0.01%
+  return goldenBase + (upgrades.golden.level * 0.001) + (prestigeBuffs.goldenChance * 0.002);
+}
+
+// drop logic
+function dropCoin(){
+  const mdChance = getMultiDropChance();
+  const drops = (Math.random() < mdChance) ? 3 : 1;
+
+  for(let i=0;i<drops;i++){
+    const rarity = pickRarity();
+    const prestigeCoinMult = 1 + 0.5 * (prestigeBuffs.coinMult || 0);
+    const prestigeCoinValue = 1 + 0.25 * (prestigeBuffs.coinValue || 0);
+    let val = Math.floor((coinValue * prestigeCoinMult * prestigeCoinValue) * rarity.multiplier);
+
+    const goldenChance = getGoldenChance();
+    const isGolden = Math.random() < goldenChance;
+    if(isGolden) val *= 20;
+
+    const tube = tubes[Math.floor(Math.random() * tubes.length)];
+    tube.anim = 1;
+
+    coinsOnScreen.push({
+      x: tube.x + (Math.random() * 30 - 15),
+      y: tube.height + Math.random() * 8,
+      size: 6 + Math.random() * 10,
+      value: val,
+      color: isGolden ? "#FFD700" : rarity.color,
+      golden: isGolden,
+      rarity: rarity.name
+    });
+
+    if(rarity.popup){ showPopup(rarity.name + " DROP!", rarity.color); playRare(); }
+    if(isGolden){ showPopup("GOLDEN x20!", "#FFD700"); playRare(); }
+  }
+}
+
+// bank/collect (with bank bonus)
+function collectCoins(){
+  const bankBonus = 1 + (prestigeBuffs.bankBonus || 0) * 0.10; // +10% per lvl
+  const gained = Math.floor(coins * bankBonus);
+  banked += gained;
+  coins = 0;
+
+  // unlock auto-collector at 1M
+  if(!upgrades.autoCollect.level && banked >= 1000000){
+    upgrades.autoCollect.level = 1;
+    showPopup("Auto-Collector UNLOCKED!", "#9be15d");
+  }
+  updateHud();
+}
+
+// buy shop upgrades
+function buyUpgrade(type){
+  const up = upgrades[type];
+  if(!up) return;
+  if(up.level >= up.max){ alert('Already max level'); return; }
+  if(banked < up.cost){ alert('Not enough banked coins'); return; }
+  banked -= up.cost;
+  up.level++;
+
+  // apply effects
+  if(type === 'value') coinValue += 1;
+  if(type === 'speed') dropSpeed += 1;
+  // auto handled by level checks elsewhere
+
+  // cost growth
+  if(type === 'value'){ up.cost = Math.floor(up.cost * 3); }
+  else if(type === 'speed'){ up.cost = Math.floor(up.cost * 2); }
+  else if(type === 'multiDrop'){ up.cost = Math.floor(up.cost * 1.9); }
+  else if(type === 'auto'){ const nextIndex = up.level; up.cost = up.costNext && up.costNext[nextIndex] ? up.costNext[nextIndex] : Math.floor(up.cost * 2); }
+  else if(type === 'golden'){ up.cost = Math.floor(up.cost * 1.7); }
+
+  // update button UI
+  const btn = document.getElementById('btn_' + type);
+  if(btn){
+    if(up.level >= up.max){
+      btn.innerText = `${type.charAt(0).toUpperCase()+type.slice(1)} (MAX)`;
+      btn.disabled = true;
+    } else {
+      btn.innerText = `${type.charAt(0).toUpperCase()+type.slice(1)} ($${up.cost.toLocaleString()})`;
+    }
+  }
+  updateHud();
+}
+
+// prestige shop purchase (extended options)
+function buyPrestigeUpgrade(key){
+  if(tokens < prestigeTokenCost){ alert('Not enough tokens'); return; }
+  if(prestigeBuffs[key] >= (prestigeCaps[key] || 10)){ alert('Prestige upgrade maxed'); return; }
+  tokens -= prestigeTokenCost;
+  prestigeBuffs[key]++;
+
+  // immediate small effects
+  if(key === 'dropSpeed'){ dropSpeed += 1; }
+  if(key === 'autoDrop'){ if(upgrades.auto.level < upgrades.auto.max) upgrades.auto.level++; }
+  if(key === 'autoCollectSpeed'){ /* handled in auto-rate */ }
+  // others apply in drop/collect logic via prestigeBuffs
+
+  updatePrestigeUI();
+  updateHud();
+}
+
+// prestige action
+function prestige(){
+  if(banked < 1000000){ alert('Need 1,000,000 banked to prestige'); return; }
+  const baseEarned = Math.floor(banked / 1000000);
+  const earned = Math.floor(baseEarned * (1 + (prestigeBuffs.tokenGain || 0)));
+  tokens += earned;
+  prestigeLevel++;
+  coins = 0; banked = 0;
+
+  // reset upgrades (keep prestige buffs)
+  coinValue = 1 + (prestigeBuffs.coinMult || 0) * 0.5; // seed with prestige coin mult bonus
+  dropSpeed = 2 + (prestigeBuffs.dropSpeed || 0); // seed with prestige drop speed bonus
+
+  for(const k in upgrades){
+    upgrades[k].level = 0;
+    upgrades[k].cost = upgrades[k].startCost;
+    const btn = document.getElementById('btn_' + k);
+    if(btn){ btn.innerText = `${k.charAt(0).toUpperCase()+k.slice(1)} ($${upgrades[k].cost.toLocaleString()})`; btn.disabled = false; }
+  }
+
+  updateTheme();
+  updatePrestigeUI();
+  updateHud();
+  showPopup(`Prestiged! +${earned} tokens`, "#9be15d");
+}
+
+// update prestige modal UI
+function updatePrestigeUI(){
+  const map = {
+    coinMult: 'ps_coinMult',
+    coinValue: 'ps_coinValue',
+    multiDrop: 'ps_multiDrop',
+    goldenChance: 'ps_goldenChance',
+    bankBonus: 'ps_bankBonus',
+    autoDrop: 'ps_autoDrop',
+    autoCollectSpeed: 'ps_autoCollectSpeed',
+    tokenGain: 'ps_tokenGain'
+  };
+  for(const k in map){
+    const el = document.getElementById(map[k]);
+    if(!el) continue;
+    const lvl = prestigeBuffs[k] || 0;
+    const cap = prestigeCaps[k] || 10;
+    el.innerText = `Buy (1)  Lv:${lvl}/${cap}`;
+    el.disabled = tokens < prestigeTokenCost || lvl >= cap;
+  }
+}
+
+// toggles
+function toggleShop(){ document.getElementById('shopModal').style.display = document.getElementById('shopModal').style.display === 'block' ? 'none' : 'block'; document.getElementById('prestigeModal').style.display = 'none'; }
+function togglePrestigeShop(){ document.getElementById('prestigeModal').style.display = document.getElementById('prestigeModal').style.display === 'block' ? 'none' : 'block'; document.getElementById('shopModal').style.display = 'none'; }
+
+// tubes animation
+function animateTubes(){
+  tubes.forEach(t => {
+    if(t.anim > 0) t.anim = Math.max(0, t.anim - 0.06);
+    ctx.fillStyle = `rgba(255,255,255,${0.10 + t.anim*0.28})`;
+    ctx.fillRect(t.x - 16, 0, 32, 80);
+    ctx.fillStyle = `rgba(255,255,255,${0.06 + t.anim*0.12})`;
+    ctx.fillRect(t.x - 8, 68, 16, 12);
+  });
+}
+
+// auto-drop process (levels: 1 ->1/s, 2->2/s, 3->5/s; prestige autoDrop can add levels)
+let autoAccumulator = 0;
+function processAutoDrops(dt){
+  const effectiveAuto = Math.min((upgrades.auto.level || 0) + (prestigeBuffs.autoDrop || 0), upgrades.auto.max);
+  let ratePerSec = 0;
+  if(effectiveAuto === 1) ratePerSec = 1;
+  else if(effectiveAuto === 2) ratePerSec = 2;
+  else if(effectiveAuto >= 3) ratePerSec = 5;
+  // autoCollectSpeed increases this proportionally
+  if(prestigeBuffs.autoCollectSpeed){
+    ratePerSec *= 1 + (prestigeBuffs.autoCollectSpeed * 0.2);
+  }
+  if(ratePerSec <= 0) return;
+  autoAccumulator += dt;
+  const interval = 1000 / ratePerSec;
+  while(autoAccumulator >= interval){
+    dropCoin();
+    autoAccumulator -= interval;
+  }
+}
+
+// main loop
+let last = performance.now();
+function loop(now){
+  const dt = now - last; last = now;
+  // clear
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  // tubes
+  animateTubes();
+
+  // cubes movement & draw
+  for(let i = coinsOnScreen.length - 1; i >= 0; i--){
+    const c = coinsOnScreen[i];
+    c.y += dropSpeed;
+    if(c.y >= canvas.height - 26){
+      coins += c.value;
+      coinsOnScreen.splice(i,1);
+    } else {
+      // golden glow
+      if(c.golden){ ctx.shadowColor = '#ffd700'; ctx.shadowBlur = 14; } else ctx.shadowBlur = 0;
+      ctx.fillStyle = c.color;
+      ctx.fillRect(c.x - c.size/2, c.y - c.size/2, c.size, c.size);
+      ctx.shadowBlur = 0;
+    }
+  }
+
+  // auto drops
+  processAutoDrops(dt);
+
+  updateHud();
+  requestAnimationFrame(loop);
+}
+
+// keyboard
+document.addEventListener('keydown', e => { if(e.code === 'Space'){ dropCoin(); e.preventDefault(); } });
+
+// wire UI + init labels
+function initUI(){
+  document.getElementById('dropBtn').addEventListener('click', dropCoin);
+  document.getElementById('collectBtn').addEventListener('click', collectCoins);
+  document.getElementById('shopBtn').addEventListener('click', toggleShop);
+  document.getElementById('prestigeShopBtn').addEventListener('click', togglePrestigeShop);
+  document.getElementById('prestigeBtn').addEventListener('click', prestige);
+
+  // shop buys
+  document.getElementById('btn_value').addEventListener('click', ()=> buyUpgrade('value'));
+  document.getElementById('btn_speed').addEventListener('click', ()=> buyUpgrade('speed'));
+  document.getElementById('btn_multiDrop').addEventListener('click', ()=> buyUpgrade('multiDrop'));
+  document.getElementById('btn_auto').addEventListener('click', ()=> buyUpgrade('auto'));
+  document.getElementById('btn_golden').addEventListener('click', ()=> buyUpgrade('golden'));
+
+  // prestige shop buys
+  document.getElementById('ps_coinMult').addEventListener('click', ()=> buyPrestigeUpgrade('coinMult'));
+  document.getElementById('ps_coinValue').addEventListener('click', ()=> buyPrestigeUpgrade('coinValue'));
+  document.getElementById('ps_multiDrop').addEventListener('click', ()=> buyPrestigeUpgrade('multiDrop'));
+  document.getElementById('ps_goldenChance').addEventListener('click', ()=> buyPrestigeUpgrade('goldenChance'));
+  document.getElementById('ps_bankBonus').addEventListener('click', ()=> buyPrestigeUpgrade('bankBonus'));
+  document.getElementById('ps_autoDrop').addEventListener('click', ()=> buyPrestigeUpgrade('autoDrop'));
+  document.getElementById('ps_autoCollectSpeed').addEventListener('click', ()=> buyPrestigeUpgrade('autoCollectSpeed'));
+  document.getElementById('ps_tokenGain').addEventListener('click', ()=> buyPrestigeUpgrade('tokenGain'));
+
+  // init labels
+  document.getElementById('btn_value').innerText = `Value ($${upgrades.value.cost})`;
+  document.getElementById('btn_speed').innerText = `Speed ($${upgrades.speed.cost.toLocaleString()})`;
+  document.getElementById('btn_multiDrop').innerText = `MultiDrop ($${upgrades.multiDrop.cost.toLocaleString()})`;
+  document.getElementById('btn_auto').innerText = `Auto ($${upgrades.auto.cost})`;
+  document.getElementById('btn_golden').innerText = `Golden ($${upgrades.golden.cost})`;
+  updatePrestigeUI();
+  updateHud();
+}
+initUI();
+updateTheme();
+loop(performance.now());
+</script>
+</body>
+</html>
